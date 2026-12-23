@@ -75,8 +75,13 @@ function guessTypeFromName(colName) {
 }
 
 function formatJsonBox(textareaId, badgeId) {
+  const errBox = document.getElementById("formError");
   const parsed = validateJsonBox(textareaId, badgeId);
-  if (parsed === null) return;
+  if (parsed === null) {
+    errBox.textContent = "Fix invalid JSON syntax before formatting.";
+    return;
+  }
+  errBox.textContent = "";
   document.getElementById(textareaId).value = JSON.stringify(parsed, null, 2);
   validateJsonBox(textareaId, badgeId);
 }
@@ -166,20 +171,35 @@ function renderJsonHints() {
   });
 }
 
-function autoFillMandatoryTemplate() {
+async function ensureHeadersLoaded() {
+  if (Object.keys(state.fileHeaders).length) return true;
+  if (state.mode === "local") {
+    const paths = document.getElementById("localPathsInput").value.trim();
+    if (paths) {
+      await inspectLocalHeaders();
+      return Object.keys(state.fileHeaders).length > 0;
+    }
+  }
+  document.getElementById("formError").textContent =
+    "Select CSV files first (or click 'Load Sample PK/FK Data' / 'Read Headers').";
+  return false;
+}
+
+async function autoFillMandatoryTemplate() {
+  if (!(await ensureHeadersLoaded())) return;
   const fileNames = Object.keys(state.fileHeaders);
-  if (!fileNames.length) return;
   const template = {};
   for (const file of fileNames) {
     template[file] = state.fileHeaders[file].join(", ");
   }
+  document.getElementById("formError").textContent = "";
   document.getElementById("mandatoryJson").value = JSON.stringify(template, null, 2);
   validateJsonBox("mandatoryJson", "mandatoryStatus");
 }
 
-function autoFillTypesTemplate() {
+async function autoFillTypesTemplate() {
+  if (!(await ensureHeadersLoaded())) return;
   const fileNames = Object.keys(state.fileHeaders);
-  if (!fileNames.length) return;
   const template = {};
   for (const file of fileNames) {
     const map = {};
@@ -189,6 +209,12 @@ function autoFillTypesTemplate() {
     }
     if (Object.keys(map).length) template[file] = map;
   }
+  if (!Object.keys(template).length) {
+    document.getElementById("formError").textContent =
+      "No obvious numeric/date/email column names detected — add overrides manually.";
+    return;
+  }
+  document.getElementById("formError").textContent = "";
   document.getElementById("typesJson").value = JSON.stringify(template, null, 2);
   validateJsonBox("typesJson", "typesStatus");
 }
