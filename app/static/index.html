@@ -1,0 +1,208 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Large CSV Validation Engine</title>
+  <link rel="stylesheet" href="/static/styles.css" />
+</head>
+<body>
+  <div class="container">
+    <header class="header">
+      <div>
+        <h1>Large CSV Processing &amp; Validation Engine</h1>
+        <p class="subtitle">Streaming chunk processor with disk-backed SQLite duplicate &amp; PK/FK checks</p>
+      </div>
+      <button id="loadSampleBtn" class="btn-secondary">Load Sample PK/FK Data</button>
+    </header>
+
+    <!-- Input Card -->
+    <section class="card">
+      <div class="mode-tabs">
+        <button id="modeUploadBtn" class="mode-tab active">Upload CSV Files</button>
+        <button id="modeLocalBtn" class="mode-tab">Local File Paths (&gt;500 MB Fast Mode)</button>
+      </div>
+
+      <!-- Upload Mode -->
+      <div id="uploadSection">
+        <label class="field-label">Select multiple CSV files</label>
+        <input id="csvFileInput" type="file" accept=".csv" multiple class="file-input" />
+        <div id="selectedFilesList" class="file-chips"></div>
+      </div>
+
+      <!-- Local Path Mode -->
+      <div id="localSection" class="hidden">
+        <label class="field-label">Enter local CSV file paths (one per line)</label>
+        <textarea id="localPathsInput" rows="4" class="mono-area" placeholder="sample_data/customers.csv&#10;sample_data/orders.csv"></textarea>
+        <button id="inspectHeadersBtn" type="button" class="btn-link">Read Headers for Join Builder</button>
+      </div>
+
+      <hr class="divider" />
+
+      <!-- Mandatory Columns JSON -->
+      <div class="grid-2">
+        <div>
+          <div class="label-row">
+            <label class="field-label" for="mandatoryJson">Mandatory Columns (JSON)</label>
+            <span id="mandatoryStatus" class="json-badge">Valid JSON</span>
+          </div>
+          <textarea id="mandatoryJson" rows="5" class="mono-area" placeholder='{"orders.csv": "order_id, customer_id", "customers.csv": "customer_id, email"}'>{}</textarea>
+          <p class="hint">Format: <code>{"file.csv": "col1, col2"}</code></p>
+        </div>
+
+        <div>
+          <div class="label-row">
+            <label class="field-label" for="joinsJson">Key Joins (JSON)</label>
+            <span id="joinsStatus" class="json-badge">Valid JSON</span>
+          </div>
+          <textarea id="joinsJson" rows="5" class="mono-area" placeholder='{"customer_id, orders.csv": "customer_id, customers.csv"}'>{}</textarea>
+          <p class="hint">Format: <code>{"fk_col, child.csv": "pk_col, parent.csv"}</code></p>
+        </div>
+      </div>
+
+      <!-- Visual Key Join Builder -->
+      <div id="joinBuilder" class="join-builder">
+        <div class="join-builder-title">Visual Key Join Builder <span class="muted">(adds straight into the JSON box above)</span></div>
+        <div class="join-row">
+          <select id="srcFileSelect" class="control"><option value="">Child file...</option></select>
+          <select id="srcColSelect" class="control"><option value="">FK column...</option></select>
+          <span class="arrow">→</span>
+          <select id="tgtFileSelect" class="control"><option value="">Parent file...</option></select>
+          <select id="tgtColSelect" class="control"><option value="">PK column...</option></select>
+          <button id="addJoinBtn" type="button" class="btn-secondary">+ Add Join</button>
+        </div>
+      </div>
+
+      <!-- Optional Column Types & Engine Settings -->
+      <details class="advanced-box">
+        <summary>Optional: Explicit Column Types &amp; Processing Settings</summary>
+        <div class="advanced-body">
+          <div class="label-row">
+            <label class="field-label" for="typesJson">Column Types Override (JSON)</label>
+            <span id="typesStatus" class="json-badge">Valid JSON</span>
+          </div>
+          <textarea id="typesJson" rows="4" class="mono-area" placeholder='{"orders.csv": {"amount": "float", "order_date": "date"}}'>{}</textarea>
+          <p class="hint">Supported: <code>integer</code>, <code>float</code>, <code>boolean</code>, <code>date</code>, <code>email</code>, <code>string</code>. Leave empty for auto-inference.</p>
+
+          <div class="settings-row">
+            <label>
+              Chunk size (rows):
+              <input id="chunkRowsInput" type="number" value="10000" min="100" max="200000" class="control small-input" />
+            </label>
+            <label class="checkbox-label">
+              <input id="caseInsensitiveCheck" type="checkbox" checked />
+              Case-insensitive &amp; trimmed duplicate check
+            </label>
+          </div>
+        </div>
+      </details>
+
+      <div class="submit-row">
+        <button id="runValidationBtn" class="btn-primary">Run Validation</button>
+        <span id="formError" class="error-text"></span>
+      </div>
+    </section>
+
+    <!-- Progress Card -->
+    <section id="progressCard" class="card hidden">
+      <div class="progress-header">
+        <strong>Validation Running...</strong>
+        <span id="progressJobId" class="muted"></span>
+      </div>
+      <div id="progressText" class="progress-text">Starting...</div>
+      <div class="progress-bar"><div class="progress-indeterminate"></div></div>
+    </section>
+
+    <!-- Results Card -->
+    <section id="resultsSection" class="hidden">
+      <div class="kpi-grid" id="kpiGrid"></div>
+
+      <div class="card">
+        <div class="card-head">
+          <h2>File Summaries</h2>
+          <div class="download-actions">
+            <button id="downloadReportBtn" class="btn-secondary">Download JSON Report</button>
+            <button id="downloadLogBtn" class="btn-secondary">Download Log</button>
+          </div>
+        </div>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>File</th>
+                <th>Size (MB)</th>
+                <th>Rows</th>
+                <th>Duplicates</th>
+                <th>Empty Mand.</th>
+                <th>Bad Types</th>
+                <th>Bad Dates</th>
+                <th>Missing Keys</th>
+                <th>Time (s)</th>
+              </tr>
+            </thead>
+            <tbody id="fileSummaryBody"></tbody>
+          </table>
+        </div>
+      </div>
+
+      <div class="card" id="joinSummaryCard">
+        <h2>Key Join Summaries</h2>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Source (FK)</th>
+                <th>Target (PK)</th>
+                <th>Unique Source</th>
+                <th>Unique Target</th>
+                <th>Missing Unique Keys</th>
+                <th>Affected Rows</th>
+              </tr>
+            </thead>
+            <tbody id="joinSummaryBody"></tbody>
+          </table>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="inner-tabs">
+          <button id="tabErrors" class="inner-tab active">Validation Errors</button>
+          <button id="tabLog" class="inner-tab">Application Log</button>
+          <button id="tabJson" class="inner-tab">Raw Report JSON</button>
+        </div>
+
+        <div id="errorsPane">
+          <div class="error-toolbar">
+            <select id="errorTypeFilter" class="control">
+              <option value="All">All Error Types</option>
+            </select>
+            <span id="errorCountNote" class="muted"></span>
+          </div>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>Error Type</th>
+                  <th>File</th>
+                  <th>Details</th>
+                </tr>
+              </thead>
+              <tbody id="errorsTableBody"></tbody>
+            </table>
+          </div>
+        </div>
+
+        <div id="logPane" class="hidden">
+          <pre id="logViewer" class="code-viewer"></pre>
+        </div>
+
+        <div id="jsonPane" class="hidden">
+          <pre id="jsonViewer" class="code-viewer"></pre>
+        </div>
+      </div>
+    </section>
+  </div>
+
+  <script src="/static/app.js"></script>
+</body>
+</html>

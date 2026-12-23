@@ -1,0 +1,131 @@
+====================================================================
+LARGE CSV FILE PROCESSING & VALIDATION ENGINE
+How to Run & Share Guide
+====================================================================
+
+--------------------------------------------------------------------
+1. HOW TO RUN ON YOUR PC (Linux)
+--------------------------------------------------------------------
+Open a terminal and run:
+
+    cd Projects-IBS/csv-validation-engine
+    .venv/bin/uvicorn app.main:app --reload --port 8001
+
+Then open this link in your browser:
+    http://127.0.0.1:8001
+
+(Optional) Interactive API docs (Swagger):
+    http://127.0.0.1:8001/docs
+
+To stop the server:
+    Press Ctrl + C in the terminal.
+
+(Note: We used --port 8001 so it doesn't clash if the Ticket System
+is running on port 8000. If nothing else is running, port 8000 also works.)
+
+To run automated tests:
+    .venv/bin/pytest -v
+
+To run directly from terminal (CLI mode, without browser):
+    .venv/bin/python -m app.validator \
+      --files sample_data/customers.csv sample_data/orders.csv sample_data/order_items.csv \
+      --mandatory sample_data/mandatory_columns.json \
+      --joins sample_data/key_joins.json \
+      --types sample_data/column_types.json
+
+
+--------------------------------------------------------------------
+2. QUICK 2-MINUTE DEMO STEPS
+--------------------------------------------------------------------
+1. Open http://127.0.0.1:8001 in your browser.
+2. Click the "Load Sample PK/FK Data" button at the top-right.
+   (Auto-fills customers.csv, orders.csv, order_items.csv + JSON rules.)
+3. Click "Run Validation".
+4. Show:
+   - Summary KPI cards (Total Files, Total Rows, Total Errors, Peak RAM)
+   - File Summaries table & Key Join Summaries table
+   - Validation Errors tab (filter by MissingRelationship, DuplicateRecord, etc.)
+   - Application Log tab
+   - "Download JSON Report" and "Download Log" buttons.
+5. Mention the verified >500 MB benchmark:
+   - 525.21 MB total (large_customers.csv + large_orders.csv = 4,642,676 rows)
+   - Runtime: ~221 seconds
+   - Peak RAM (VmHWM): 44.8 MB (less than 1/11th of file size!)
+
+
+--------------------------------------------------------------------
+3. HOW TO SHARE WITH YOUR MANAGER (SO THE FILE STAYS TINY)
+--------------------------------------------------------------------
+DO NOT zip or send the whole folder including ".venv" or "large_*.csv"!
+Those folders are huge and won't work on another PC anyway.
+
+Option A (Recommended - Git / GitHub / GitLab):
+    1. Create a private repo on GitHub/GitLab/Company Git.
+    2. Push this folder (our .gitignore already excludes .venv,
+       large_*.csv, uploads, reports, logs, and temp files):
+         cd Projects-IBS/csv-validation-engine
+         git remote add origin <your-repo-url>
+         git push -u origin main
+    3. Send your manager the repo link.
+
+Option B (Clean ZIP file for Email / Teams / Slack):
+    Run this command to create a tiny clean zip in Projects-IBS:
+         cd Projects-IBS
+         zip -r csv-validation-engine-share.zip csv-validation-engine \
+           -x "csv-validation-engine/.venv/*" \
+              "csv-validation-engine/.git/*" \
+              "csv-validation-engine/.pytest_cache/*" \
+              "csv-validation-engine/**/__pycache__/*" \
+              "csv-validation-engine/uploads/*" \
+              "csv-validation-engine/reports/*" \
+              "csv-validation-engine/logs/*" \
+              "csv-validation-engine/sample_data/large_*.csv"
+    Send "csv-validation-engine-share.zip" (it will be well under 1 MB!).
+
+
+--------------------------------------------------------------------
+4. STEPS FOR YOUR MANAGER TO RUN IT ON HIS PC
+--------------------------------------------------------------------
+Prerequisite: Python 3.10+ installed on his PC.
+
+--- On WINDOWS (Command Prompt or PowerShell) ---
+    1. Extract the zip (or git clone the repo) and open the folder.
+    2. Run:
+         python -m venv .venv
+         .venv\Scripts\activate
+         pip install -r requirements.txt
+         uvicorn app.main:app --reload
+    3. Open in browser:
+         http://127.0.0.1:8000
+    4. Click "Load Sample PK/FK Data" -> "Run Validation".
+    5. (Optional) To generate >500 MB test CSVs on his own PC:
+         python scripts\generate_sample_data.py --large-mb 520
+
+--- On macOS / LINUX ---
+    1. Extract the zip (or git clone the repo) and open terminal in folder.
+    2. Run:
+         python3 -m venv .venv
+         source .venv/bin/activate
+         pip install -r requirements.txt
+         uvicorn app.main:app --reload
+    3. Open in browser:
+         http://127.0.0.1:8000
+    4. Click "Load Sample PK/FK Data" -> "Run Validation".
+    5. (Optional) To generate >500 MB test CSVs on his own PC:
+         python3 scripts/generate_sample_data.py --large-mb 520
+
+
+--------------------------------------------------------------------
+5. COMMON TROUBLESHOOTING
+--------------------------------------------------------------------
+- "Address already in use":
+    Run on another port: uvicorn app.main:app --reload --port 8001
+
+- "python is not recognized" on Windows:
+    Try "py" instead of "python" (e.g., py -m venv .venv).
+
+- "Missing sample files":
+    Run: python scripts/generate_sample_data.py
+    (Small sample files are already included in sample_data/.)
+    Also note: sample_data/sample_output_report.json and
+    sample_data/sample_run.log are ready to open directly!

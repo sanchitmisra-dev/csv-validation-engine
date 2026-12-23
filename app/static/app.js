@@ -1,0 +1,414 @@
+// Plain JavaScript UI for the Large CSV Validation Engine.
+
+const state = {
+  mode: "upload", // "upload" or "local"
+  fileHeaders: {}, // { "orders.csv": ["order_id", "customer_id", ...] }
+  currentJobId: null,
+  currentReport: null,
+  pollTimer: null,
+};
+
+function escapeHtml(value) {
+  return String(value ?? "")
+    .replaceAll("&", "&amp;")
+    .replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;")
+    .replaceAll('"', "&quot;")
+    .replaceAll("'", "&#39;");
+}
+
+function validateJsonBox(textareaId, badgeId) {
+  const text = document.getElementById(textareaId).value.trim();
+  const badge = document.getElementById(badgeId);
+  if (!text) {
+    badge.textContent = "Empty (OK)";
+    badge.classList.remove("invalid");
+    return {};
+  }
+  try {
+    const parsed = JSON.parse(text);
+    if (typeof parsed !== "object" || Array.isArray(parsed) || parsed === null) {
+      throw new Error("Must be JSON object");
+    }
+    badge.textContent = "Valid JSON";
+    badge.classList.remove("invalid");
+    return parsed;
+  } catch {
+    badge.textContent = "Invalid JSON";
+    badge.classList.add("invalid");
+    return null;
+  }
+}
+
+function setMode(mode) {
+  state.mode = mode;
+  document.getElementById("modeUploadBtn").classList.toggle("active", mode === "upload");
+  document.getElementById("modeLocalBtn").classList.toggle("active", mode === "local");
+  document.getElementById("uploadSection").classList.toggle("hidden", mode !== "upload");
+  document.getElementById("localSection").classList.toggle("hidden", mode !== "local");
+}
+
+function populateJoinDropdowns() {
+  const fileNames = Object.keys(state.fileHeaders);
+  const srcFile = document.getElementById("srcFileSelect");
+  const tgtFile = document.getElementById("tgtFileSelect");
+
+  const optionsHtml = [`<option value="">Select file...</option>`]
+    .concat(fileNames.map((f) => `<option value="${escapeHtml(f)}">${escapeHtml(f)}</option>`))
+    .join("");
+  srcFile.innerHTML = optionsHtml;
+  tgtFile.innerHTML = optionsHtml;
+  updateColDropdown("srcFileSelect", "srcColSelect");
+  updateColDropdown("tgtFileSelect", "tgtColSelect");
+}
+
+function updateColDropdown(fileSelectId, colSelectId) {
+  const fileName = document.getElementById(fileSelectId).value;
+  const cols = state.fileHeaders[fileName] || [];
+  document.getElementById(colSelectId).innerHTML = [`<option value="">Select column...</option>`]
+    .concat(cols.map((c) => `<option value="${escapeHtml(c)}">${escapeHtml(c)}</option>`))
+    .join("");
+}
+
+// Read only the first 64 KB of each browser-selected CSV to grab header names (never loads 500 MB!).
+async function readUploadedHeaders(fileList) {
+  state.fileHeaders = {};
+  const chips = [];
+  for (const file of fileList) {
+    const sizeMB = (file.size / (1024 * 1024)).toFixed(2);
+    chips.push(`<span class="chip">${escapeHtml(file.name)} (${sizeMB} MB)</span>`);
+
+    const sliceText = await file.slice(0, 65536).text();
+    const firstLine = sliceText.split(/\r?\n/)[0] || "";
+    const cols = firstLine
+      .replace(/^\uFEFF/, "")
+      .split(",")
+      .map((c) => c.trim().replace(/^"|"$/g, ""))
+      .filter(Boolean);
+    state.fileHeaders[file.name] = cols;
+  }
+  document.getElementById("selectedFilesList").innerHTML = chips.join("");
+  populateJoinDropdowns();
+}
+
+async function inspectLocalHeaders() {
+  const paths = document
+    .getElementById("localPathsInput")
+    .value.split("\n")
+    .map((p) => p.trim())
+    .filter(Boolean);
+  if (!paths.length) return;
+
+  const res = await fetch("/api/validate/inspect-local", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ file_paths: paths }),
+  });
+  const data = await res.json();
+  if (!res.ok) {
+    document.getElementById("formError").textContent = data.detail || "Failed to read headers.";
+    return;
+  }
+  document.getElementById("formError").textContent = "";
+  state.fileHeaders = data.headers;
+  populateJoinDropdowns();
+}
+
+function addJoinFromBuilder() {
+  const srcFile = document.getElementById("srcFileSelect").value;
+  const srcCol = document.getElementById("srcColSelect").value;
+  const tgtFile = document.getElementById("tgtFileSelect").value;
+  const tgtCol = document.getElementById("tgtColSelect").value;
+  if (!srcFile || !srcCol || !tgtFile || !tgtCol) return;
+
+  const current = validateJsonBox("joinsJson", "joinsStatus") || {};
+  current[`${srcCol}, ${srcFile}`] = `${tgtCol}, ${tgtFile}`;
+  document.getElementById("joinsJson").value = JSON.stringify(current, null, 2);
+  validateJsonBox("joinsJson", "joinsStatus");
+}
+
+async function loadSamplePreset() {
+  const res = await fetch("/api/sample-preset");
+  const data = await res.json();
+  if (!data.file_paths.length) {
+    document.getElementById("formError").textContent =
+      "No sample CSVs found yet. Run scripts/generate_sample_data.py first.";
+    return;
+  }
+
+  setMode("local");
+  document.getElementById("localPathsInput").value = data.file_paths.join("\n");
+  document.getElementById("mandatoryJson").value = JSON.stringify(data.mandatory_columns, null, 2);
+  document.getElementById("joinsJson").value = JSON.stringify(data.key_joins, null, 2);
+  document.getElementById("typesJson").value = JSON.stringify(data.column_types, null, 2);
+  state.fileHeaders = data.headers;
+  populateJoinDropdowns();
+
+  validateJsonBox("mandatoryJson", "mandatoryStatus");
+  validateJsonBox("joinsJson", "joinsStatus");
+  validateJsonBox("typesJson", "typesStatus");
+  document.getElementById("formError").textContent = "";
+}
+
+async function runValidation() {
+  const errBox = document.getElementById("formError");
+  errBox.textContent = "";
+
+  const mandatory = validateJsonBox("mandatoryJson", "mandatoryStatus");
+  const joins = validateJsonBox("joinsJson", "joinsStatus");
+  const types = validateJsonBox("typesJson", "typesStatus");
+  if (mandatory === null || joins === null || types === null) {
+    errBox.textContent = "Please fix invalid JSON before running validation.";
+    return;
+  }
+
+  const chunkRows = Number(document.getElementById("chunkRowsInput").value) || 10000;
+  const caseInsensitive = document.getElementById("caseInsensitiveCheck").checked;
+  const btn = document.getElementById("runValidationBtn");
+  btn.disabled = true;
+
+  try {
+    let res;
+    if (state.mode === "upload") {
+      const files = document.getElementById("csvFileInput").files;
+      if (!files.length) {
+        errBox.textContent = "Please select at least one CSV file.";
+        btn.disabled = false;
+        return;
+      }
+      const formData = new FormData();
+      for (const file of files) {
+        formData.append("files", file);
+      }
+      formData.append("mandatory_columns", JSON.stringify(mandatory));
+      formData.append("key_joins", JSON.stringify(joins));
+      formData.append("column_types", JSON.stringify(types));
+      formData.append("chunk_rows", String(chunkRows));
+      formData.append("case_insensitive_duplicates", String(caseInsensitive));
+
+      res = await fetch("/api/validate/upload", { method: "POST", body: formData });
+    } else {
+      const paths = document
+        .getElementById("localPathsInput")
+        .value.split("\n")
+        .map((p) => p.trim())
+        .filter(Boolean);
+      if (!paths.length) {
+        errBox.textContent = "Please enter at least one local CSV path.";
+        btn.disabled = false;
+        return;
+      }
+      res = await fetch("/api/validate/local", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          file_paths: paths,
+          mandatory_columns: mandatory,
+          key_joins: joins,
+          column_types: types,
+          chunk_rows: chunkRows,
+          case_insensitive_duplicates: caseInsensitive,
+        }),
+      });
+    }
+
+    const data = await res.json();
+    if (!res.ok) {
+      errBox.textContent = data.detail || "Could not start validation job.";
+      btn.disabled = false;
+      return;
+    }
+
+    state.currentJobId = data.jobId;
+    document.getElementById("resultsSection").classList.add("hidden");
+    document.getElementById("progressCard").classList.remove("hidden");
+    document.getElementById("progressJobId").textContent = data.jobId;
+    pollJob(data.jobId);
+  } catch (err) {
+    errBox.textContent = err.message;
+    btn.disabled = false;
+  }
+}
+
+function pollJob(jobId) {
+  clearInterval(state.pollTimer);
+  state.pollTimer = setInterval(async () => {
+    const res = await fetch(`/api/jobs/${jobId}`);
+    const job = await res.json();
+
+    if (job.status === "running") {
+      const p = job.progress || {};
+      const rows = (p.currentFileRows || 0).toLocaleString();
+      document.getElementById("progressText").textContent = p.currentFile
+        ? `Processing ${p.currentFile}: ${rows} rows | Live RAM: ${p.memoryMB || 0} MB`
+        : "Preparing validation engine...";
+      return;
+    }
+
+    clearInterval(state.pollTimer);
+    document.getElementById("progressCard").classList.add("hidden");
+    document.getElementById("runValidationBtn").disabled = false;
+
+    if (job.status === "failed") {
+      document.getElementById("formError").textContent = `Validation failed: ${job.error}`;
+      return;
+    }
+
+    await loadJobResults(jobId);
+  }, 700);
+}
+
+async function loadJobResults(jobId) {
+  const [reportRes, logRes] = await Promise.all([
+    fetch(`/api/jobs/${jobId}/report`),
+    fetch(`/api/jobs/${jobId}/log`),
+  ]);
+  const report = await reportRes.json();
+  const logText = await logRes.text();
+
+  state.currentReport = report;
+  renderResults(report, logText);
+  document.getElementById("resultsSection").classList.remove("hidden");
+}
+
+function renderResults(report, logText) {
+  const s = report.summary;
+  const kpis = [
+    ["Files Validated", s.totalFiles],
+    ["Total Data Rows", s.totalDataRows.toLocaleString()],
+    ["Total Errors", s.totalErrors.toLocaleString()],
+    ["Duration", `${report.durationSeconds}s`],
+    ["Peak RAM", `${s.peakMemoryMB} MB`],
+  ];
+  document.getElementById("kpiGrid").innerHTML = kpis
+    .map(
+      ([label, val]) => `
+        <div class="kpi-card">
+          <div class="kpi-label">${escapeHtml(label)}</div>
+          <div class="kpi-value">${escapeHtml(val)}</div>
+        </div>
+      `
+    )
+    .join("");
+
+  document.getElementById("fileSummaryBody").innerHTML = report.fileSummaries
+    .map(
+      (f) => `
+        <tr>
+          <td><strong>${escapeHtml(f.fileName)}</strong></td>
+          <td>${f.fileSizeMB}</td>
+          <td>${f.totalDataRows.toLocaleString()}</td>
+          <td>${f.duplicateRows.toLocaleString()}</td>
+          <td>${f.emptyMandatoryValues.toLocaleString()}</td>
+          <td>${f.invalidTypeValues.toLocaleString()}</td>
+          <td>${f.invalidDateValues.toLocaleString()}</td>
+          <td>${f.missingKeyValues.toLocaleString()}</td>
+          <td>${f.durationSeconds}</td>
+        </tr>
+      `
+    )
+    .join("");
+
+  const joinCard = document.getElementById("joinSummaryCard");
+  if (!report.joinSummaries.length) {
+    joinCard.classList.add("hidden");
+  } else {
+    joinCard.classList.remove("hidden");
+    document.getElementById("joinSummaryBody").innerHTML = report.joinSummaries
+      .map(
+        (j) => `
+          <tr>
+            <td>${escapeHtml(j.source)}</td>
+            <td>${escapeHtml(j.target)}</td>
+            <td>${j.uniqueSourceValues.toLocaleString()}</td>
+            <td>${j.uniqueTargetValues.toLocaleString()}</td>
+            <td><strong>${j.missingUniqueKeys.toLocaleString()}</strong></td>
+            <td>${j.affectedRows.toLocaleString()}</td>
+          </tr>
+        `
+      )
+      .join("");
+  }
+
+  // Error filter dropdown
+  const types = Object.keys(s.errorsByType || {});
+  const filter = document.getElementById("errorTypeFilter");
+  filter.innerHTML = [`<option value="All">All Error Types (${s.totalErrors.toLocaleString()})</option>`]
+    .concat(
+      types.map((t) => `<option value="${escapeHtml(t)}">${escapeHtml(t)} (${s.errorsByType[t].toLocaleString()})</option>`)
+    )
+    .join("");
+
+  renderErrorTable("All");
+  document.getElementById("logViewer").textContent = logText;
+  document.getElementById("jsonViewer").textContent = JSON.stringify(report, null, 2);
+}
+
+function renderErrorTable(filterType) {
+  const report = state.currentReport;
+  if (!report) return;
+
+  const filtered =
+    filterType === "All"
+      ? report.errors
+      : report.errors.filter((e) => e.ErrorType === filterType);
+
+  document.getElementById("errorCountNote").textContent = report.summary.errorSamplesTruncated
+    ? `Showing ${filtered.length} sampled error(s) (capped per file/type; exact totals in JSON summary).`
+    : `Showing ${filtered.length} error(s).`;
+
+  if (!filtered.length) {
+    document.getElementById("errorsTableBody").innerHTML =
+      `<tr><td colspan="3" style="text-align:center;color:#15803d;padding:20px;">No errors found!</td></tr>`;
+    return;
+  }
+
+  document.getElementById("errorsTableBody").innerHTML = filtered
+    .map((err) => {
+      const detail = err.missingReference || err.message || JSON.stringify(err);
+      return `
+        <tr>
+          <td><span class="err-badge">${escapeHtml(err.ErrorType)}</span></td>
+          <td>${escapeHtml(err.fileName)}</td>
+          <td>${escapeHtml(detail)}</td>
+        </tr>
+      `;
+    })
+    .join("");
+}
+
+function switchResultTab(tab) {
+  document.getElementById("errorsPane").classList.toggle("hidden", tab !== "errors");
+  document.getElementById("logPane").classList.toggle("hidden", tab !== "log");
+  document.getElementById("jsonPane").classList.toggle("hidden", tab !== "json");
+  document.getElementById("tabErrors").classList.toggle("active", tab === "errors");
+  document.getElementById("tabLog").classList.toggle("active", tab === "log");
+  document.getElementById("tabJson").classList.toggle("active", tab === "json");
+}
+
+// Wire events
+document.getElementById("modeUploadBtn").addEventListener("click", () => setMode("upload"));
+document.getElementById("modeLocalBtn").addEventListener("click", () => setMode("local"));
+document.getElementById("csvFileInput").addEventListener("change", (e) => readUploadedHeaders(e.target.files));
+document.getElementById("inspectHeadersBtn").addEventListener("click", inspectLocalHeaders);
+document.getElementById("srcFileSelect").addEventListener("change", () => updateColDropdown("srcFileSelect", "srcColSelect"));
+document.getElementById("tgtFileSelect").addEventListener("change", () => updateColDropdown("tgtFileSelect", "tgtColSelect"));
+document.getElementById("addJoinBtn").addEventListener("click", addJoinFromBuilder);
+document.getElementById("loadSampleBtn").addEventListener("click", loadSamplePreset);
+document.getElementById("runValidationBtn").addEventListener("click", runValidation);
+
+document.getElementById("mandatoryJson").addEventListener("input", () => validateJsonBox("mandatoryJson", "mandatoryStatus"));
+document.getElementById("joinsJson").addEventListener("input", () => validateJsonBox("joinsJson", "joinsStatus"));
+document.getElementById("typesJson").addEventListener("input", () => validateJsonBox("typesJson", "typesStatus"));
+
+document.getElementById("errorTypeFilter").addEventListener("change", (e) => renderErrorTable(e.target.value));
+document.getElementById("tabErrors").addEventListener("click", () => switchResultTab("errors"));
+document.getElementById("tabLog").addEventListener("click", () => switchResultTab("log"));
+document.getElementById("tabJson").addEventListener("click", () => switchResultTab("json"));
+
+document.getElementById("downloadReportBtn").addEventListener("click", () => {
+  if (state.currentJobId) window.location.href = `/api/jobs/${state.currentJobId}/report/download`;
+});
+document.getElementById("downloadLogBtn").addEventListener("click", () => {
+  if (state.currentJobId) window.location.href = `/api/jobs/${state.currentJobId}/log/download`;
+});

@@ -1,0 +1,5 @@
+{
+  "customers.csv": "customer_id, full_name, email",
+  "orders.csv": "order_id, customer_id, order_date, amount, status",
+  "order_items.csv": "item_id, order_id, quantity"
+}

@@ -1,0 +1,320 @@
+{
+  "jobId": "job_20261222_162834_36e57d",
+  "status": "completed",
+  "startedAt": "2026-12-22T16:28:34",
+  "completedAt": "2026-12-22T16:28:34",
+  "durationSeconds": 0.016,
+  "config": {
+    "chunkRows": 10000,
+    "caseInsensitiveDuplicates": true,
+    "mandatoryColumns": {
+      "customers.csv": "customer_id, full_name, email",
+      "orders.csv": "order_id, customer_id, order_date, amount, status",
+      "order_items.csv": "item_id, order_id, quantity"
+    },
+    "keyJoins": {
+      "customer_id, orders.csv": "customer_id, customers.csv",
+      "order_id, order_items.csv": "order_id, orders.csv"
+    },
+    "columnTypes": {
+      "customers.csv": {
+        "customer_id": "integer",
+        "email": "email",
+        "signup_date": "date",
+        "is_active": "boolean"
+      },
+      "orders.csv": {
+        "order_id": "integer",
+        "customer_id": "integer",
+        "order_date": "date",
+        "amount": "float"
+      },
+      "order_items.csv": {
+        "item_id": "integer",
+        "order_id": "integer",
+        "quantity": "integer",
+        "unit_price": "float"
+      }
+    },
+    "maxErrorSamplesPerGroup": 200
+  },
+  "summary": {
+    "totalFiles": 3,
+    "totalDataRows": 25,
+    "totalErrors": 18,
+    "errorsByType": {
+      "ColumnCountMismatch": 1,
+      "DuplicateKey": 3,
+      "DuplicateRecord": 3,
+      "EmptyMandatoryValue": 2,
+      "InvalidDataType": 3,
+      "InvalidDateFormat": 2,
+      "MissingKeyValue": 1,
+      "MissingRelationship": 3
+    },
+    "peakMemoryMB": 21.0,
+    "currentMemoryMB": 21.0,
+    "errorSamplesTruncated": false
+  },
+  "fileSummaries": [
+    {
+      "fileName": "customers.csv",
+      "fileSizeMB": 0.0,
+      "columns": [
+        "customer_id",
+        "full_name",
+        "email",
+        "signup_date",
+        "is_active"
+      ],
+      "columnCount": 5,
+      "totalDataRows": 8,
+      "rowsProcessed": 8,
+      "duplicateRows": 1,
+      "emptyMandatoryValues": 0,
+      "invalidTypeValues": 1,
+      "invalidDateValues": 1,
+      "columnCountMismatches": 0,
+      "missingKeyValues": 0,
+      "missingMandatoryColumns": [],
+      "columnTypes": {
+        "customer_id": "integer",
+        "full_name": "string",
+        "email": "email",
+        "signup_date": "date",
+        "is_active": "boolean"
+      },
+      "durationSeconds": 0.007
+    },
+    {
+      "fileName": "orders.csv",
+      "fileSizeMB": 0.0,
+      "columns": [
+        "order_id",
+        "customer_id",
+        "order_date",
+        "amount",
+        "status"
+      ],
+      "columnCount": 5,
+      "totalDataRows": 11,
+      "rowsProcessed": 11,
+      "duplicateRows": 1,
+      "emptyMandatoryValues": 2,
+      "invalidTypeValues": 1,
+      "invalidDateValues": 1,
+      "columnCountMismatches": 1,
+      "missingKeyValues": 1,
+      "missingMandatoryColumns": [],
+      "columnTypes": {
+        "order_id": "integer",
+        "customer_id": "integer",
+        "order_date": "date",
+        "amount": "float",
+        "status": "string"
+      },
+      "durationSeconds": 0.002
+    },
+    {
+      "fileName": "order_items.csv",
+      "fileSizeMB": 0.0,
+      "columns": [
+        "item_id",
+        "order_id",
+        "product_name",
+        "quantity",
+        "unit_price"
+      ],
+      "columnCount": 5,
+      "totalDataRows": 6,
+      "rowsProcessed": 6,
+      "duplicateRows": 1,
+      "emptyMandatoryValues": 0,
+      "invalidTypeValues": 1,
+      "invalidDateValues": 0,
+      "columnCountMismatches": 0,
+      "missingKeyValues": 0,
+      "missingMandatoryColumns": [],
+      "columnTypes": {
+        "item_id": "integer",
+        "order_id": "integer",
+        "product_name": "string",
+        "quantity": "integer",
+        "unit_price": "float"
+      },
+      "durationSeconds": 0.001
+    }
+  ],
+  "joinSummaries": [
+    {
+      "source": "customer_id, orders.csv",
+      "target": "customer_id, customers.csv",
+      "uniqueSourceValues": 6,
+      "uniqueTargetValues": 6,
+      "missingUniqueKeys": 2,
+      "affectedRows": 2
+    },
+    {
+      "source": "order_id, order_items.csv",
+      "target": "order_id, orders.csv",
+      "uniqueSourceValues": 5,
+      "uniqueTargetValues": 10,
+      "missingUniqueKeys": 1,
+      "affectedRows": 1
+    }
+  ],
+  "errors": [
+    {
+      "ErrorType": "InvalidDataType",
+      "fileName": "customers.csv",
+      "rowNumber": 6,
+      "column": "email",
+      "value": "kabir-bad-email",
+      "expectedType": "email",
+      "message": "Value 'kabir-bad-email' in 'email' is not a valid email (row 6)."
+    },
+    {
+      "ErrorType": "InvalidDateFormat",
+      "fileName": "customers.csv",
+      "rowNumber": 7,
+      "column": "signup_date",
+      "value": "2025-02-30",
+      "expectedType": "date",
+      "message": "Invalid date '2025-02-30' in column 'signup_date' (row 7)."
+    },
+    {
+      "ErrorType": "DuplicateRecord",
+      "fileName": "customers.csv",
+      "rowNumber": 8,
+      "duplicateOfRow": 2,
+      "message": "Row 8 is a duplicate of row 2"
+    },
+    {
+      "ErrorType": "EmptyMandatoryValue",
+      "fileName": "orders.csv",
+      "rowNumber": 7,
+      "column": "customer_id",
+      "message": "Mandatory column 'customer_id' is empty at row 7."
+    },
+    {
+      "ErrorType": "MissingKeyValue",
+      "fileName": "orders.csv",
+      "rowNumber": 7,
+      "column": "customer_id",
+      "message": "Blank/missing join key value in 'customer_id' at row 7."
+    },
+    {
+      "ErrorType": "EmptyMandatoryValue",
+      "fileName": "orders.csv",
+      "rowNumber": 10,
+      "column": "status",
+      "message": "Mandatory column 'status' is empty at row 10."
+    },
+    {
+      "ErrorType": "ColumnCountMismatch",
+      "fileName": "orders.csv",
+      "rowNumber": 12,
+      "expectedColumns": 5,
+      "actualColumns": 6,
+      "message": "Row 12 has 6 columns, expected 5."
+    },
+    {
+      "ErrorType": "InvalidDateFormat",
+      "fileName": "orders.csv",
+      "rowNumber": 8,
+      "column": "order_date",
+      "value": "2025-13-45",
+      "expectedType": "date",
+      "message": "Invalid date '2025-13-45' in column 'order_date' (row 8)."
+    },
+    {
+      "ErrorType": "InvalidDataType",
+      "fileName": "orders.csv",
+      "rowNumber": 9,
+      "column": "amount",
+      "value": "abc",
+      "expectedType": "float",
+      "message": "Value 'abc' in 'amount' is not a valid float (row 9)."
+    },
+    {
+      "ErrorType": "DuplicateRecord",
+      "fileName": "orders.csv",
+      "rowNumber": 11,
+      "duplicateOfRow": 2,
+      "message": "Row 11 is a duplicate of row 2"
+    },
+    {
+      "ErrorType": "InvalidDataType",
+      "fileName": "order_items.csv",
+      "rowNumber": 6,
+      "column": "quantity",
+      "value": "two",
+      "expectedType": "integer",
+      "message": "Value 'two' in 'quantity' is not a valid integer (row 6)."
+    },
+    {
+      "ErrorType": "DuplicateRecord",
+      "fileName": "order_items.csv",
+      "rowNumber": 7,
+      "duplicateOfRow": 2,
+      "message": "Row 7 is a duplicate of row 2"
+    },
+    {
+      "ErrorType": "DuplicateKey",
+      "fileName": "customers.csv",
+      "column": "customer_id",
+      "value": "101",
+      "rowNumber": 2,
+      "occurrences": 2,
+      "message": "Target key 'customer_id: 101' appears 2 times in 'customers.csv'."
+    },
+    {
+      "ErrorType": "DuplicateKey",
+      "fileName": "customers.csv",
+      "column": "customer_id",
+      "value": "102",
+      "rowNumber": 3,
+      "occurrences": 2,
+      "message": "Target key 'customer_id: 102' appears 2 times in 'customers.csv'."
+    },
+    {
+      "ErrorType": "DuplicateKey",
+      "fileName": "orders.csv",
+      "column": "order_id",
+      "value": "5001",
+      "rowNumber": 2,
+      "occurrences": 2,
+      "message": "Target key 'order_id: 5001' appears 2 times in 'orders.csv'."
+    },
+    {
+      "ErrorType": "MissingRelationship",
+      "fileName": "orders.csv",
+      "missingReference": "customer_id: 999 not found in \"customers.csv\"",
+      "column": "customer_id",
+      "targetColumn": "customer_id",
+      "value": "999",
+      "rowNumber": 5,
+      "occurrences": 1
+    },
+    {
+      "ErrorType": "MissingRelationship",
+      "fileName": "orders.csv",
+      "missingReference": "customer_id: 888 not found in \"customers.csv\"",
+      "column": "customer_id",
+      "targetColumn": "customer_id",
+      "value": "888",
+      "rowNumber": 6,
+      "occurrences": 1
+    },
+    {
+      "ErrorType": "MissingRelationship",
+      "fileName": "order_items.csv",
+      "missingReference": "order_id: 7777 not found in \"orders.csv\"",
+      "column": "order_id",
+      "targetColumn": "order_id",
+      "value": "7777",
+      "rowNumber": 5,
+      "occurrences": 1
+    }
+  ]
+}

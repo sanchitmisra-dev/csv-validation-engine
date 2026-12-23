@@ -1,0 +1,20 @@
+{
+  "customers.csv": {
+    "customer_id": "integer",
+    "email": "email",
+    "signup_date": "date",
+    "is_active": "boolean"
+  },
+  "orders.csv": {
+    "order_id": "integer",
+    "customer_id": "integer",
+    "order_date": "date",
+    "amount": "float"
+  },
+  "order_items.csv": {
+    "item_id": "integer",
+    "order_id": "integer",
+    "quantity": "integer",
+    "unit_price": "float"
+  }
+}

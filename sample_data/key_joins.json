@@ -1,0 +1,4 @@
+{
+  "customer_id, orders.csv": "customer_id, customers.csv",
+  "order_id, order_items.csv": "order_id, orders.csv"
+}

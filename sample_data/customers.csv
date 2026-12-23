@@ -1,0 +1,9 @@
+customer_id,full_name,email,signup_date,is_active
+101,Aarav Sharma,aarav@example.com,2025-01-10,true
+102,Priya Nair,priya@example.com,2025-02-14,true
+103,Rohan Verma,rohan@example.com,2025-03-01,false
+104,Meera Joshi,meera@example.com,2025-03-22,true
+105,Kabir Mehta,kabir-bad-email,2025-04-05,true
+106,Ananya Iyer,ananya@example.com,2025-02-30,true
+101, aarav sharma ,AARAV@EXAMPLE.COM,2025-01-10,true
+102,Priya Nair Dup,priya2@example.com,2025-02-15,true
