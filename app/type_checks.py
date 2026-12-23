@@ -10,7 +10,7 @@ from datetime import datetime
 from app.config import DATE_FORMATS, TYPE_MATCH_THRESHOLD
 
 EMAIL_PATTERN = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
-BOOLEAN_VALUES = {"true", "false", "yes", "no", "1", "0"}
+BOOLEAN_VALUES = {"true", "false"}
 
 
 def is_integer(value: str) -> bool:
@@ -94,11 +94,9 @@ def infer_column_type(samples: list[str]) -> str:
     if ratio(is_email) >= TYPE_MATCH_THRESHOLD:
         return "email"
 
-    # Treat as boolean only when values look like true/false/yes/no (or strictly 0/1)
+    # Treat as boolean when values look strictly like true/false (case-insensitive).
     if ratio(is_boolean) >= TYPE_MATCH_THRESHOLD:
-        has_word_bool = any(v.lower() in {"true", "false", "yes", "no"} for v in cleaned)
-        if has_word_bool:
-            return "boolean"
+        return "boolean"
 
     if ratio(is_integer) >= TYPE_MATCH_THRESHOLD:
         return "integer"

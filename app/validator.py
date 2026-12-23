@@ -439,6 +439,34 @@ class CSVValidationEngine:
                                 },
                             )
 
+            # Track join-column values (flag blanks separately, and skip malformed
+            # values like 'ABC' in an integer join key so they aren't double-reported
+            # as MissingRelationship after InvalidDataType).
+            def record_join_values(cur_row_num: int, cur_row: list[str]) -> None:
+                for col_name, col_idx, table_name in join_indices:
+                    val = cur_row[col_idx].strip() if col_idx < len(cur_row) else ""
+                    if not val:
+                        summary["missingKeyValues"] += 1
+                        errors.add(
+                            "MissingKeyValue",
+                            filename,
+                            {
+                                "rowNumber": cur_row_num,
+                                "column": col_name,
+                                "message": f"Blank/missing join key value in '{col_name}' at row {cur_row_num}.",
+                            },
+                        )
+                        continue
+                    expected = resolved_types.get(col_idx, "string")
+                    if expected != "string" and not is_valid_value(val, expected):
+                        continue
+                    buf = join_buffers[table_name]
+                    if val in buf:
+                        first_seen, occ = buf[val]
+                        buf[val] = (first_seen, occ + 1)
+                    else:
+                        buf[val] = (cur_row_num, 1)
+
             def flush_chunk(total_rows_now: int) -> None:
                 if chunk_hashes:
                     summary["duplicateRows"] += self._flush_duplicates(
@@ -499,29 +527,8 @@ class CSVValidationEngine:
                             },
                         )
 
-                # 4. Track join-column values (flag blanks separately).
-                for col_name, col_idx, table_name in join_indices:
-                    val = row[col_idx].strip() if col_idx < len(row) else ""
-                    if not val:
-                        summary["missingKeyValues"] += 1
-                        errors.add(
-                            "MissingKeyValue",
-                            filename,
-                            {
-                                "rowNumber": row_num,
-                                "column": col_name,
-                                "message": f"Blank/missing join key value in '{col_name}' at row {row_num}.",
-                            },
-                        )
-                    else:
-                        buf = join_buffers[table_name]
-                        if val in buf:
-                            first_seen, occ = buf[val]
-                            buf[val] = (first_seen, occ + 1)
-                        else:
-                            buf[val] = (row_num, 1)
-
-                # 5. Data type / date validation (infer from first 500 rows, then validate all rows).
+                # 4 & 5. Data type / date validation + join-key tracking.
+                # Infer types from first 500 rows, then validate & record join keys cleanly.
                 if not types_ready:
                     sample_rows_buffer.append((row_num, row))
                     for idx in range(min(len(row), len(headers))):
@@ -532,9 +539,11 @@ class CSVValidationEngine:
                         finalize_types()
                         for s_row_num, s_row in sample_rows_buffer:
                             validate_types_for_row(s_row_num, s_row)
+                            record_join_values(s_row_num, s_row)
                         sample_rows_buffer.clear()
                 else:
                     validate_types_for_row(row_num, row)
+                    record_join_values(row_num, row)
 
                 # 6. Collect row hash for chunked duplicate check.
                 chunk_hashes.append((row_num, compute_row_hash(row, self.case_insensitive_duplicates)))
@@ -547,6 +556,7 @@ class CSVValidationEngine:
                 finalize_types()
                 for s_row_num, s_row in sample_rows_buffer:
                     validate_types_for_row(s_row_num, s_row)
+                    record_join_values(s_row_num, s_row)
                 sample_rows_buffer.clear()
 
             # Flush remaining rows in the last partial chunk.

@@ -26,7 +26,7 @@ def test_type_check_helpers():
     assert is_date("2025-05-12") and not is_date("2025-02-30")
     assert is_email("test@example.com") and not is_email("not-an-email")
     assert infer_column_type(["1", "2", "3", "4", "0"]) == "integer"
-    assert infer_column_type(["true", "false", "yes", "no"]) == "boolean"
+    assert infer_column_type(["true", "false", "TRUE", "FALSE"]) == "boolean"
     assert infer_column_type(["2025-01-01", "2025-01-02", "2025-01-03"]) == "date"
 
 
