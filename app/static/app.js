@@ -60,6 +60,137 @@ function populateJoinDropdowns() {
   tgtFile.innerHTML = optionsHtml;
   updateColDropdown("srcFileSelect", "srcColSelect");
   updateColDropdown("tgtFileSelect", "tgtColSelect");
+  renderJsonHints();
+}
+
+// Guess a sensible default type from a column name (only used for quick UI templates).
+function guessTypeFromName(colName) {
+  const name = colName.toLowerCase();
+  if (name.includes("email")) return "email";
+  if (name.includes("date") || name.endsWith("_at")) return "date";
+  if (name.startsWith("is_") || name.startsWith("has_") || name.includes("active")) return "boolean";
+  if (name.includes("amount") || name.includes("price") || name.includes("total") || name.includes("rate")) return "float";
+  if (name.endsWith("_id") || name === "id" || name.includes("qty") || name.includes("quantity") || name.includes("count")) return "integer";
+  return "string";
+}
+
+function formatJsonBox(textareaId, badgeId) {
+  const parsed = validateJsonBox(textareaId, badgeId);
+  if (parsed === null) return;
+  document.getElementById(textareaId).value = JSON.stringify(parsed, null, 2);
+  validateJsonBox(textareaId, badgeId);
+}
+
+// Add clickable autocomplete chips under all 3 JSON textareas based on loaded CSV headers.
+function renderJsonHints() {
+  const fileNames = Object.keys(state.fileHeaders);
+  const mandatoryHints = document.getElementById("mandatoryHints");
+  const joinHints = document.getElementById("joinHints");
+  const typesHints = document.getElementById("typesHints");
+
+  if (!fileNames.length) {
+    mandatoryHints.innerHTML = "";
+    joinHints.innerHTML = "";
+    typesHints.innerHTML = "";
+    return;
+  }
+
+  // 1. Mandatory column chips: clicking adds "col" into that file's comma-separated list.
+  const mChips = [];
+  for (const file of fileNames) {
+    for (const col of state.fileHeaders[file].slice(0, 8)) {
+      mChips.push(
+        `<button type="button" class="hint-chip" data-action="add-mandatory" data-file="${escapeHtml(file)}" data-col="${escapeHtml(col)}">+ ${escapeHtml(file)}: ${escapeHtml(col)}</button>`
+      );
+    }
+  }
+  mandatoryHints.innerHTML = mChips.join("");
+
+  // 2. Smart Key Join suggestions when two files share the exact same column name (e.g. customer_id).
+  const jChips = [];
+  for (const fileA of fileNames) {
+    for (const fileB of fileNames) {
+      if (fileA === fileB) continue;
+      for (const col of state.fileHeaders[fileA]) {
+        if (col.toLowerCase().includes("id") && state.fileHeaders[fileB].includes(col)) {
+          jChips.push(
+            `<button type="button" class="hint-chip" data-action="add-join" data-src-file="${escapeHtml(fileA)}" data-tgt-file="${escapeHtml(fileB)}" data-col="${escapeHtml(col)}">+ ${escapeHtml(col)}, ${escapeHtml(fileA)} → ${escapeHtml(fileB)}</button>`
+          );
+        }
+      }
+    }
+  }
+  joinHints.innerHTML = jChips.join("");
+
+  // 3. Column type chips: clicking adds {file: {col: guessedType}} directly into typesJson.
+  const tChips = [];
+  for (const file of fileNames) {
+    for (const col of state.fileHeaders[file]) {
+      const guessed = guessTypeFromName(col);
+      if (guessed === "string") continue;
+      tChips.push(
+        `<button type="button" class="hint-chip" data-action="add-type" data-file="${escapeHtml(file)}" data-col="${escapeHtml(col)}" data-type="${guessed}">+ ${escapeHtml(file)}.${escapeHtml(col)}: ${guessed}</button>`
+      );
+    }
+  }
+  typesHints.innerHTML = tChips.join("");
+
+  // Wire click handlers on all generated hint chips.
+  document.querySelectorAll(".hint-chip").forEach((chip) => {
+    chip.addEventListener("click", () => {
+      const action = chip.dataset.action;
+      if (action === "add-mandatory") {
+        const current = validateJsonBox("mandatoryJson", "mandatoryStatus") || {};
+        const file = chip.dataset.file;
+        const col = chip.dataset.col;
+        const existing = (current[file] || "").split(",").map((c) => c.trim()).filter(Boolean);
+        if (!existing.includes(col)) existing.push(col);
+        current[file] = existing.join(", ");
+        document.getElementById("mandatoryJson").value = JSON.stringify(current, null, 2);
+        validateJsonBox("mandatoryJson", "mandatoryStatus");
+      } else if (action === "add-join") {
+        const current = validateJsonBox("joinsJson", "joinsStatus") || {};
+        const col = chip.dataset.col;
+        current[`${col}, ${chip.dataset.srcFile}`] = `${col}, ${chip.dataset.tgtFile}`;
+        document.getElementById("joinsJson").value = JSON.stringify(current, null, 2);
+        validateJsonBox("joinsJson", "joinsStatus");
+      } else if (action === "add-type") {
+        const current = validateJsonBox("typesJson", "typesStatus") || {};
+        const file = chip.dataset.file;
+        if (!current[file] || typeof current[file] !== "object") current[file] = {};
+        current[file][chip.dataset.col] = chip.dataset.type;
+        document.getElementById("typesJson").value = JSON.stringify(current, null, 2);
+        validateJsonBox("typesJson", "typesStatus");
+      }
+    });
+  });
+}
+
+function autoFillMandatoryTemplate() {
+  const fileNames = Object.keys(state.fileHeaders);
+  if (!fileNames.length) return;
+  const template = {};
+  for (const file of fileNames) {
+    template[file] = state.fileHeaders[file].join(", ");
+  }
+  document.getElementById("mandatoryJson").value = JSON.stringify(template, null, 2);
+  validateJsonBox("mandatoryJson", "mandatoryStatus");
+}
+
+function autoFillTypesTemplate() {
+  const fileNames = Object.keys(state.fileHeaders);
+  if (!fileNames.length) return;
+  const template = {};
+  for (const file of fileNames) {
+    const map = {};
+    for (const col of state.fileHeaders[file]) {
+      const guessed = guessTypeFromName(col);
+      if (guessed !== "string") map[col] = guessed;
+    }
+    if (Object.keys(map).length) template[file] = map;
+  }
+  document.getElementById("typesJson").value = JSON.stringify(template, null, 2);
+  validateJsonBox("typesJson", "typesStatus");
 }
 
 function updateColDropdown(fileSelectId, colSelectId) {
@@ -400,6 +531,12 @@ document.getElementById("runValidationBtn").addEventListener("click", runValidat
 document.getElementById("mandatoryJson").addEventListener("input", () => validateJsonBox("mandatoryJson", "mandatoryStatus"));
 document.getElementById("joinsJson").addEventListener("input", () => validateJsonBox("joinsJson", "joinsStatus"));
 document.getElementById("typesJson").addEventListener("input", () => validateJsonBox("typesJson", "typesStatus"));
+
+document.getElementById("autoFillMandatoryBtn").addEventListener("click", autoFillMandatoryTemplate);
+document.getElementById("autoFillTypesBtn").addEventListener("click", autoFillTypesTemplate);
+document.getElementById("formatMandatoryBtn").addEventListener("click", () => formatJsonBox("mandatoryJson", "mandatoryStatus"));
+document.getElementById("formatJoinsBtn").addEventListener("click", () => formatJsonBox("joinsJson", "joinsStatus"));
+document.getElementById("formatTypesBtn").addEventListener("click", () => formatJsonBox("typesJson", "typesStatus"));
 
 document.getElementById("errorTypeFilter").addEventListener("change", (e) => renderErrorTable(e.target.value));
 document.getElementById("tabErrors").addEventListener("click", () => switchResultTab("errors"));

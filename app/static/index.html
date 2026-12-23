@@ -47,7 +47,12 @@
             <span id="mandatoryStatus" class="json-badge">Valid JSON</span>
           </div>
           <textarea id="mandatoryJson" rows="5" class="mono-area" placeholder='{"orders.csv": "order_id, customer_id", "customers.csv": "customer_id, email"}'>{}</textarea>
-          <p class="hint">Format: <code>{"file.csv": "col1, col2"}</code></p>
+          <div class="json-tools">
+            <button type="button" class="mini-btn" id="autoFillMandatoryBtn">Auto-fill Template</button>
+            <button type="button" class="mini-btn" id="formatMandatoryBtn">Format JSON</button>
+          </div>
+          <div id="mandatoryHints" class="hint-chips"></div>
+          <p class="hint">Format: <code>{"file.csv": "col1, col2"}</code> — click chips above to add columns.</p>
         </div>
 
         <div>
@@ -56,7 +61,11 @@
             <span id="joinsStatus" class="json-badge">Valid JSON</span>
           </div>
           <textarea id="joinsJson" rows="5" class="mono-area" placeholder='{"customer_id, orders.csv": "customer_id, customers.csv"}'>{}</textarea>
-          <p class="hint">Format: <code>{"fk_col, child.csv": "pk_col, parent.csv"}</code></p>
+          <div class="json-tools">
+            <button type="button" class="mini-btn" id="formatJoinsBtn">Format JSON</button>
+          </div>
+          <div id="joinHints" class="hint-chips"></div>
+          <p class="hint">Rule: put the <strong>MANY (child FK)</strong> file on the left and <strong>ONE (parent PK)</strong> file on the right.</p>
         </div>
       </div>
 
@@ -64,10 +73,10 @@
       <div id="joinBuilder" class="join-builder">
         <div class="join-builder-title">Visual Key Join Builder <span class="muted">(adds straight into the JSON box above)</span></div>
         <div class="join-row">
-          <select id="srcFileSelect" class="control"><option value="">Child file...</option></select>
+          <select id="srcFileSelect" class="control"><option value="">Child / MANY file...</option></select>
           <select id="srcColSelect" class="control"><option value="">FK column...</option></select>
           <span class="arrow">→</span>
-          <select id="tgtFileSelect" class="control"><option value="">Parent file...</option></select>
+          <select id="tgtFileSelect" class="control"><option value="">Parent / ONE file...</option></select>
           <select id="tgtColSelect" class="control"><option value="">PK column...</option></select>
           <button id="addJoinBtn" type="button" class="btn-secondary">+ Add Join</button>
         </div>
@@ -82,6 +91,11 @@
             <span id="typesStatus" class="json-badge">Valid JSON</span>
           </div>
           <textarea id="typesJson" rows="4" class="mono-area" placeholder='{"orders.csv": {"amount": "float", "order_date": "date"}}'>{}</textarea>
+          <div class="json-tools">
+            <button type="button" class="mini-btn" id="autoFillTypesBtn">Auto-fill Template</button>
+            <button type="button" class="mini-btn" id="formatTypesBtn">Format JSON</button>
+          </div>
+          <div id="typesHints" class="hint-chips"></div>
           <p class="hint">Supported: <code>integer</code>, <code>float</code>, <code>boolean</code>, <code>date</code>, <code>email</code>, <code>string</code>. Leave empty for auto-inference.</p>
 
           <div class="settings-row">
