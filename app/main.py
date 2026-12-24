@@ -133,6 +133,11 @@ def serve_index():
     return FileResponse(STATIC_DIR / "index.html")
 
 
+@app.get("/api/health")
+def health_check():
+    return {"status": "ok"}
+
+
 @app.get("/api/sample-preset")
 def get_sample_preset():
     """Return paths, headers, and sample JSON rules for the bundled PK/FK dataset."""
