@@ -21,6 +21,7 @@ UPLOAD_CHUNK_BYTES = 1024 * 1024   # Read browser uploads 1 MB at a time
 DEFAULT_CHUNK_ROWS = 10_000        # Process CSV rows in batches of 10,000
 TYPE_SAMPLE_ROWS = 500             # Infer column types from first 500 non-empty values
 TYPE_MATCH_THRESHOLD = 0.95        # Lock a strict type only when >=95% of samples match
+RELATIONSHIP_MATCH_THRESHOLD = 95.0  # Pass FK relationship check when >=95% of valid FK rows match
 MAX_ERROR_SAMPLES_PER_GROUP = 200  # Cap saved sample errors per (file, errorType)
 
 # Supported date / datetime formats checked in order

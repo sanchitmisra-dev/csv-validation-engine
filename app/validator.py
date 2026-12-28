@@ -30,6 +30,7 @@ from typing import Callable, Optional
 from app.config import (
     DEFAULT_CHUNK_ROWS,
     MAX_ERROR_SAMPLES_PER_GROUP,
+    RELATIONSHIP_MATCH_THRESHOLD,
     REPORTS_DIR,
     SUPPORTED_TYPES,
     TYPE_SAMPLE_ROWS,
@@ -102,6 +103,20 @@ def parse_key_joins(raw: Optional[dict[str, str]]) -> list[dict[str, str]]:
     return joins
 
 
+def parse_primary_keys(raw: Optional[dict[str, str]]) -> dict[str, list[str]]:
+    """
+    Convert optional Primary Keys JSON:
+        {"orders.csv": "order_id"}  or  {"a.csv": "col1, col2"}
+    into:
+        {"orders.csv": ["order_id"]}
+    """
+    if not raw:
+        return {}
+    if not isinstance(raw, dict):
+        raise ValueError("Primary keys must be a JSON object mapping filename -> column name(s).")
+    return parse_mandatory_columns(raw)
+
+
 def parse_column_types(raw: Optional[dict[str, dict[str, str]]]) -> dict[str, dict[str, str]]:
     """Validate optional explicit column types override."""
     if not raw:
@@ -169,10 +184,12 @@ class CSVValidationEngine:
         chunk_rows: int = DEFAULT_CHUNK_ROWS,
         case_insensitive_duplicates: bool = True,
         max_error_samples: int = MAX_ERROR_SAMPLES_PER_GROUP,
+        relationship_match_threshold: float = RELATIONSHIP_MATCH_THRESHOLD,
     ):
         self.chunk_rows = chunk_rows
         self.case_insensitive_duplicates = case_insensitive_duplicates
         self.max_error_samples = max_error_samples
+        self.relationship_match_threshold = relationship_match_threshold
 
     def _open_temp_db(self, db_path: Path) -> sqlite3.Connection:
         conn = sqlite3.connect(str(db_path))
@@ -580,6 +597,7 @@ class CSVValidationEngine:
         files: dict[str, Path],
         mandatory_columns: Optional[dict[str, str]] = None,
         key_joins: Optional[dict[str, str]] = None,
+        primary_keys: Optional[dict[str, str]] = None,
         column_types: Optional[dict[str, dict[str, str]]] = None,
         job_id: Optional[str] = None,
         progress_cb: Optional[Callable[[dict], None]] = None,
@@ -595,35 +613,47 @@ class CSVValidationEngine:
 
         mandatory_map = parse_mandatory_columns(mandatory_columns)
         joins = parse_key_joins(key_joins)
+        primary_keys_map = parse_primary_keys(primary_keys)
         types_map = parse_column_types(column_types)
 
         logger.info(f"Starting validation job '{job_id}' with {len(files)} file(s): {list(files.keys())}")
-        logger.info(f"Chunk size: {self.chunk_rows:,} rows | Case-insensitive dupes: {self.case_insensitive_duplicates}")
+        logger.info(
+            f"Chunk size: {self.chunk_rows:,} rows | Case-insensitive dupes: {self.case_insensitive_duplicates} | "
+            f"Relationship threshold: {self.relationship_match_threshold}%"
+        )
         logger.debug(f"Mandatory columns config: {mandatory_map}")
         logger.debug(f"Key joins config: {joins}")
+        logger.debug(f"Primary keys config: {primary_keys_map}")
         logger.debug(f"Explicit column types: {types_map}")
 
         errors = ErrorCollector(max_per_group=self.max_error_samples)
         file_summaries: list[dict] = []
         join_summaries: list[dict] = []
 
-        # Validate join filenames up front.
+        # Validate join and primary-key filenames up front.
         for join in joins:
             for key in ("sourceFile", "targetFile"):
                 if join[key] not in files:
                     raise ValueError(f"Key join references '{join[key]}', which was not provided.")
+        for pk_file in primary_keys_map:
+            if pk_file not in files:
+                raise ValueError(f"Primary key config references '{pk_file}', which was not provided.")
 
         with tempfile.TemporaryDirectory(prefix="csv_val_") as tmp_dir:
             db_path = Path(tmp_dir) / "validation.db"
             conn = self._open_temp_db(db_path)
             try:
-                # Register SQLite tables for every column used in any join.
+                # Register SQLite tables for every column used in any join OR standalone primary key.
                 table_map: dict[tuple[str, str], str] = {}
-                target_keys: set[tuple[str, str]] = set()
+                pk_keys_to_check: set[tuple[str, str]] = set()
                 for join in joins:
                     self._table_for_join_col(conn, table_map, join["sourceFile"], join["sourceColumn"])
                     self._table_for_join_col(conn, table_map, join["targetFile"], join["targetColumn"])
-                    target_keys.add((join["targetFile"], join["targetColumn"]))
+                    pk_keys_to_check.add((join["targetFile"], join["targetColumn"]))
+                for pk_file, pk_cols in primary_keys_map.items():
+                    for pk_col in pk_cols:
+                        self._table_for_join_col(conn, table_map, pk_file, pk_col)
+                        pk_keys_to_check.add((pk_file, pk_col))
 
                 # Pass 1: Stream each CSV file once.
                 for idx, (filename, file_path) in enumerate(files.items()):
@@ -644,39 +674,42 @@ class CSVValidationEngine:
                     )
                     file_summaries.append(summary)
 
-                # Pass 2: Check duplicate keys on target (PK/parent) join columns.
-                for tgt_file, tgt_col in sorted(target_keys):
+                # Pass 2: Check duplicate keys on join target (parent/PK) AND standalone primary_keys.
+                # Stream rows from the cursor instead of .fetchall() so RAM stays flat even with millions of dupes.
+                for pk_file, pk_col in sorted(pk_keys_to_check):
                     file_header = next(
-                        (s["columns"] for s in file_summaries if s["fileName"] == tgt_file), []
+                        (s["columns"] for s in file_summaries if s["fileName"] == pk_file), []
                     )
-                    if tgt_col not in file_header:
+                    if pk_col not in file_header:
                         errors.add(
                             "MissingJoinColumn",
-                            tgt_file,
+                            pk_file,
                             {
-                                "column": tgt_col,
-                                "message": f"Join column '{tgt_col}' not found in '{tgt_file}'.",
+                                "column": pk_col,
+                                "message": f"Primary/join key column '{pk_col}' not found in '{pk_file}'.",
                             },
                         )
                         continue
-                    tgt_table = table_map[(tgt_file, tgt_col)]
-                    dup_keys = conn.execute(
-                        f"SELECT value, first_row, occurrences FROM {tgt_table} WHERE occurrences > 1 ORDER BY first_row"
-                    ).fetchall()
-                    if dup_keys:
-                        logger.warning(f"[{tgt_file}] Found {len(dup_keys):,} duplicate PK value(s) in '{tgt_col}'.")
-                    for val, first_row, occ in dup_keys:
+                    pk_table = table_map[(pk_file, pk_col)]
+                    dup_cursor = conn.execute(
+                        f"SELECT value, first_row, occurrences FROM {pk_table} WHERE occurrences > 1 ORDER BY first_row"
+                    )
+                    dup_key_count = 0
+                    for val, first_row, occ in dup_cursor:
+                        dup_key_count += 1
                         errors.add(
                             "DuplicateKey",
-                            tgt_file,
+                            pk_file,
                             {
-                                "column": tgt_col,
+                                "column": pk_col,
                                 "value": val,
                                 "rowNumber": first_row,
                                 "occurrences": occ,
-                                "message": f"Target key '{tgt_col}: {val}' appears {occ} times in '{tgt_file}'.",
+                                "message": f"Primary/target key '{pk_col}: {val}' appears {occ} times in '{pk_file}'.",
                             },
                         )
+                    if dup_key_count:
+                        logger.warning(f"[{pk_file}] Found {dup_key_count:,} duplicate PK value(s) in '{pk_col}'.")
 
                 # Pass 3: Check foreign-key referential integrity using SQL LEFT JOIN.
                 headers_by_file = {s["fileName"]: s["columns"] for s in file_summaries}
@@ -697,10 +730,13 @@ class CSVValidationEngine:
                     src_table = table_map[(src_file, src_col)]
                     tgt_table = table_map[(tgt_file, tgt_col)]
 
-                    unique_src = conn.execute(f"SELECT COUNT(*) FROM {src_table}").fetchone()[0]
+                    unique_src, total_valid_fk_rows = conn.execute(
+                        f"SELECT COUNT(*), COALESCE(SUM(occurrences), 0) FROM {src_table}"
+                    ).fetchone()
                     unique_tgt = conn.execute(f"SELECT COUNT(*) FROM {tgt_table}").fetchone()[0]
 
-                    missing_rows = conn.execute(
+                    # Stream missing references from SQLite cursor (no .fetchall() list in RAM!).
+                    missing_cursor = conn.execute(
                         f"""
                         SELECT s.value, s.first_row, s.occurrences
                         FROM {src_table} s
@@ -708,10 +744,13 @@ class CSVValidationEngine:
                         WHERE t.value IS NULL
                         ORDER BY s.first_row
                         """
-                    ).fetchall()
+                    )
 
-                    total_affected_rows = sum(occ for _, _, occ in missing_rows)
-                    for val, first_row, occ in missing_rows:
+                    missing_unique_keys = 0
+                    total_affected_rows = 0
+                    for val, first_row, occ in missing_cursor:
+                        missing_unique_keys += 1
+                        total_affected_rows += occ
                         errors.add(
                             "MissingRelationship",
                             src_file,
@@ -725,19 +764,35 @@ class CSVValidationEngine:
                             },
                         )
 
+                    # Match percentage uses non-empty, type-valid FK occurrences as denominator.
+                    matched_fk_rows = total_valid_fk_rows - total_affected_rows
+                    match_pct = (
+                        round((matched_fk_rows / total_valid_fk_rows) * 100, 2)
+                        if total_valid_fk_rows > 0
+                        else 100.0
+                    )
+                    rel_status = "PASS" if match_pct >= self.relationship_match_threshold else "FAIL"
+
                     join_summaries.append(
                         {
                             "source": f"{src_col}, {src_file}",
                             "target": f"{tgt_col}, {tgt_file}",
                             "uniqueSourceValues": unique_src,
                             "uniqueTargetValues": unique_tgt,
-                            "missingUniqueKeys": len(missing_rows),
+                            "totalValidSourceRows": total_valid_fk_rows,
+                            "matchedSourceRows": matched_fk_rows,
+                            "missingUniqueKeys": missing_unique_keys,
                             "affectedRows": total_affected_rows,
+                            "matchPercentage": match_pct,
+                            "thresholdPercentage": self.relationship_match_threshold,
+                            "status": rel_status,
                         }
                     )
                     logger.info(
                         f"Join check ({src_col}, {src_file}) -> ({tgt_col}, {tgt_file}): "
-                        f"missing_unique={len(missing_rows):,}, affected_rows={total_affected_rows:,}"
+                        f"matched={matched_fk_rows:,}/{total_valid_fk_rows:,} ({match_pct}%, "
+                        f"threshold={self.relationship_match_threshold}%) -> {rel_status} | "
+                        f"missing_unique={missing_unique_keys:,}, affected_rows={total_affected_rows:,}"
                     )
             finally:
                 conn.close()
@@ -757,8 +812,10 @@ class CSVValidationEngine:
             "config": {
                 "chunkRows": self.chunk_rows,
                 "caseInsensitiveDuplicates": self.case_insensitive_duplicates,
+                "relationshipMatchThreshold": self.relationship_match_threshold,
                 "mandatoryColumns": mandatory_columns or {},
                 "keyJoins": key_joins or {},
+                "primaryKeys": primary_keys or {},
                 "columnTypes": column_types or {},
                 "maxErrorSamplesPerGroup": self.max_error_samples,
             },
@@ -792,7 +849,9 @@ def _cli() -> None:
     parser.add_argument("--files", nargs="+", required=True, help="Paths to CSV files")
     parser.add_argument("--mandatory", default="{}", help="Mandatory columns JSON string or path to JSON file")
     parser.add_argument("--joins", default="{}", help="Key joins JSON string or path to JSON file")
+    parser.add_argument("--primary-keys", default="{}", help="Optional primary keys JSON string or path to JSON file")
     parser.add_argument("--types", default="{}", help="Optional column types JSON string or path to JSON file")
+    parser.add_argument("--match-threshold", type=float, default=RELATIONSHIP_MATCH_THRESHOLD, help="Min FK match percentage to PASS (default: 95)")
     parser.add_argument("--chunk-rows", type=int, default=DEFAULT_CHUNK_ROWS)
     args = parser.parse_args()
 
@@ -803,11 +862,15 @@ def _cli() -> None:
         return json.loads(value)
 
     files = {Path(p).name: Path(p) for p in args.files}
-    engine = CSVValidationEngine(chunk_rows=args.chunk_rows)
+    engine = CSVValidationEngine(
+        chunk_rows=args.chunk_rows,
+        relationship_match_threshold=args.match_threshold,
+    )
     report, report_path, log_path = engine.validate(
         files=files,
         mandatory_columns=load_json_arg(args.mandatory),
         key_joins=load_json_arg(args.joins),
+        primary_keys=load_json_arg(args.primary_keys),
         column_types=load_json_arg(args.types),
     )
     print(json.dumps(report["summary"], indent=2))

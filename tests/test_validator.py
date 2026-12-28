@@ -163,3 +163,71 @@ def test_api_upload_and_poll(tmp_path):
     # Cleanup generated artifacts from test
     Path(status["reportPath"]).unlink(missing_ok=True)
     Path(status["logPath"]).unlink(missing_ok=True)
+
+
+def test_relationship_threshold_and_standalone_primary_keys(tmp_path):
+    customers = _write_csv(
+        tmp_path / "customers.csv",
+        [["customer_id"], ["1"], ["2"], ["3"]],
+    )
+    # 100 data rows? Keep small & exact: 20 valid FKs (19 matched, 1 missing = 95.0% PASS)
+    # plus 1 blank FK and 1 malformed FK ('BAD') which MUST NOT count in denominator!
+    order_rows = [["order_id", "customer_id"]]
+    for oid in range(1, 20):
+        order_rows.append([str(oid), "1"])
+    order_rows.append(["20", "999"])   # Valid integer, missing parent (1/20 missing -> 95%!)
+    order_rows.append(["21", ""])      # Blank FK (excluded from denominator)
+    order_rows.append(["22", "BAD"])   # Malformed int FK (excluded from denominator)
+    order_rows.append(["22", "2"])     # Duplicate standalone PK order_id=22!
+    # Wait: make total valid matched = 20, missing = 1? Let's check:
+    # rows 1..19 (19 matched) + row 22 dup (1 matched) = 20 matched, 1 missing -> 20/21 = 95.24% PASS!
+    orders = _write_csv(tmp_path / "orders.csv", order_rows)
+
+    engine = CSVValidationEngine(relationship_match_threshold=95.0)
+    report, report_path, log_path = engine.validate(
+        files={"customers.csv": customers, "orders.csv": orders},
+        key_joins={"customer_id, orders.csv": "customer_id, customers.csv"},
+        primary_keys={
+            "orders.csv": "order_id",          # Standalone PK (not targeted by any join!)
+            "customers.csv": "customer_id",    # Overlaps join target -> should not duplicate!
+        },
+        column_types={"orders.csv": {"order_id": "integer", "customer_id": "integer"}},
+        job_id="pytest_threshold_pk",
+    )
+    try:
+        join = report["joinSummaries"][0]
+        assert join["totalValidSourceRows"] == 21
+        assert join["matchedSourceRows"] == 20
+        assert join["missingUniqueKeys"] == 1
+        assert join["affectedRows"] == 1
+        assert join["matchPercentage"] == 95.24
+        assert join["status"] == "PASS"
+
+        # Standalone PK order_id=22 caught as DuplicateKey!
+        dup_pks = [e for e in report["errors"] if e["ErrorType"] == "DuplicateKey"]
+        assert len(dup_pks) == 1
+        assert dup_pks[0]["fileName"] == "orders.csv"
+        assert dup_pks[0]["column"] == "order_id"
+        assert dup_pks[0]["value"] == "22"
+
+        # 'BAD' was reported only as InvalidDataType, NOT MissingRelationship!
+        missing_rels = [e for e in report["errors"] if e["ErrorType"] == "MissingRelationship"]
+        assert len(missing_rels) == 1
+        assert missing_rels[0]["value"] == "999"
+    finally:
+        report_path.unlink(missing_ok=True)
+        log_path.unlink(missing_ok=True)
+
+    # Same data with stricter 98% threshold must FAIL.
+    strict_engine = CSVValidationEngine(relationship_match_threshold=98.0)
+    strict_report, s_rep_path, s_log_path = strict_engine.validate(
+        files={"customers.csv": customers, "orders.csv": orders},
+        key_joins={"customer_id, orders.csv": "customer_id, customers.csv"},
+        column_types={"orders.csv": {"order_id": "integer", "customer_id": "integer"}},
+        job_id="pytest_threshold_fail",
+    )
+    try:
+        assert strict_report["joinSummaries"][0]["status"] == "FAIL"
+    finally:
+        s_rep_path.unlink(missing_ok=True)
+        s_log_path.unlink(missing_ok=True)

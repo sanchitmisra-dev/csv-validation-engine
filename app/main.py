@@ -25,6 +25,7 @@ from pydantic import BaseModel, Field
 from app.config import (
     DEFAULT_CHUNK_ROWS,
     LOGS_DIR,
+    RELATIONSHIP_MATCH_THRESHOLD,
     REPORTS_DIR,
     SAMPLE_DATA_DIR,
     STATIC_DIR,
@@ -45,7 +46,9 @@ class LocalValidationRequest(BaseModel):
     file_paths: list[str] = Field(..., min_length=1)
     mandatory_columns: dict = Field(default_factory=dict)
     key_joins: dict = Field(default_factory=dict)
+    primary_keys: dict = Field(default_factory=dict)
     column_types: dict = Field(default_factory=dict)
+    relationship_match_threshold: float = Field(default=RELATIONSHIP_MATCH_THRESHOLD, ge=0.0, le=100.0)
     chunk_rows: int = Field(default=DEFAULT_CHUNK_ROWS, ge=100, le=200_000)
     case_insensitive_duplicates: bool = True
 
@@ -75,7 +78,9 @@ def _start_job_thread(
     files: dict[str, Path],
     mandatory_columns: dict,
     key_joins: dict,
+    primary_keys: dict,
     column_types: dict,
+    relationship_match_threshold: float,
     chunk_rows: int,
     case_insensitive_duplicates: bool,
     cleanup_dir: Optional[Path] = None,
@@ -103,11 +108,13 @@ def _start_job_thread(
             engine = CSVValidationEngine(
                 chunk_rows=chunk_rows,
                 case_insensitive_duplicates=case_insensitive_duplicates,
+                relationship_match_threshold=relationship_match_threshold,
             )
             _report, report_path, log_path = engine.validate(
                 files=files,
                 mandatory_columns=mandatory_columns,
                 key_joins=key_joins,
+                primary_keys=primary_keys,
                 column_types=column_types,
                 job_id=job_id,
                 progress_cb=on_progress,
@@ -191,7 +198,9 @@ async def validate_uploaded_files(
     files: list[UploadFile] = File(...),
     mandatory_columns: str = Form(default="{}"),
     key_joins: str = Form(default="{}"),
+    primary_keys: str = Form(default="{}"),
     column_types: str = Form(default="{}"),
+    relationship_match_threshold: float = Form(default=RELATIONSHIP_MATCH_THRESHOLD),
     chunk_rows: int = Form(default=DEFAULT_CHUNK_ROWS),
     case_insensitive_duplicates: bool = Form(default=True),
 ):
@@ -201,6 +210,7 @@ async def validate_uploaded_files(
 
     mandatory_dict = _parse_json_field(mandatory_columns, "Mandatory Columns")
     joins_dict = _parse_json_field(key_joins, "Key Joins")
+    pk_dict = _parse_json_field(primary_keys, "Primary Keys")
     types_dict = _parse_json_field(column_types, "Column Types")
 
     job_id = f"job_{datetime.now().strftime('%Y%m%d_%H%M%S')}_{uuid.uuid4().hex[:6]}"
@@ -231,7 +241,9 @@ async def validate_uploaded_files(
         files=saved_files,
         mandatory_columns=mandatory_dict,
         key_joins=joins_dict,
+        primary_keys=pk_dict,
         column_types=types_dict,
+        relationship_match_threshold=relationship_match_threshold,
         chunk_rows=chunk_rows,
         case_insensitive_duplicates=case_insensitive_duplicates,
         cleanup_dir=job_upload_dir,
@@ -257,7 +269,9 @@ def validate_local_files(payload: LocalValidationRequest):
         files=files,
         mandatory_columns=payload.mandatory_columns,
         key_joins=payload.key_joins,
+        primary_keys=payload.primary_keys,
         column_types=payload.column_types,
+        relationship_match_threshold=payload.relationship_match_threshold,
         chunk_rows=payload.chunk_rows,
         case_insensitive_duplicates=payload.case_insensitive_duplicates,
         cleanup_dir=None,  # Never delete user's local files!

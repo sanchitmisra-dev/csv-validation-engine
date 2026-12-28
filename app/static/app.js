@@ -313,12 +313,15 @@ async function runValidation() {
 
   const mandatory = validateJsonBox("mandatoryJson", "mandatoryStatus");
   const joins = validateJsonBox("joinsJson", "joinsStatus");
+  const primaryKeys = validateJsonBox("primaryKeysJson", "primaryKeysStatus");
   const types = validateJsonBox("typesJson", "typesStatus");
-  if (mandatory === null || joins === null || types === null) {
+  if (mandatory === null || joins === null || primaryKeys === null || types === null) {
     errBox.textContent = "Please fix invalid JSON before running validation.";
     return;
   }
 
+  const matchThreshold = Number(document.getElementById("matchThresholdInput").value);
+  const threshold = Number.isNaN(matchThreshold) ? 95 : matchThreshold;
   const chunkRows = Number(document.getElementById("chunkRowsInput").value) || 10000;
   const caseInsensitive = document.getElementById("caseInsensitiveCheck").checked;
   const btn = document.getElementById("runValidationBtn");
@@ -339,7 +342,9 @@ async function runValidation() {
       }
       formData.append("mandatory_columns", JSON.stringify(mandatory));
       formData.append("key_joins", JSON.stringify(joins));
+      formData.append("primary_keys", JSON.stringify(primaryKeys));
       formData.append("column_types", JSON.stringify(types));
+      formData.append("relationship_match_threshold", String(threshold));
       formData.append("chunk_rows", String(chunkRows));
       formData.append("case_insensitive_duplicates", String(caseInsensitive));
 
@@ -362,7 +367,9 @@ async function runValidation() {
           file_paths: paths,
           mandatory_columns: mandatory,
           key_joins: joins,
+          primary_keys: primaryKeys,
           column_types: types,
+          relationship_match_threshold: threshold,
           chunk_rows: chunkRows,
           case_insensitive_duplicates: caseInsensitive,
         }),
@@ -477,10 +484,11 @@ function renderResults(report, logText) {
           <tr>
             <td>${escapeHtml(j.source)}</td>
             <td>${escapeHtml(j.target)}</td>
-            <td>${j.uniqueSourceValues.toLocaleString()}</td>
-            <td>${j.uniqueTargetValues.toLocaleString()}</td>
+            <td>${(j.totalValidSourceRows ?? j.uniqueSourceValues).toLocaleString()}</td>
+            <td>${(j.matchedSourceRows ?? 0).toLocaleString()}</td>
             <td><strong>${j.missingUniqueKeys.toLocaleString()}</strong></td>
-            <td>${j.affectedRows.toLocaleString()}</td>
+            <td>${j.matchPercentage ?? 0}% <span class="muted">(&ge;${j.thresholdPercentage ?? 95}%)</span></td>
+            <td><span class="status-badge status-${escapeHtml(j.status || "PASS")}">${escapeHtml(j.status || "PASS")}</span></td>
           </tr>
         `
       )
@@ -556,6 +564,7 @@ document.getElementById("runValidationBtn").addEventListener("click", runValidat
 
 document.getElementById("mandatoryJson").addEventListener("input", () => validateJsonBox("mandatoryJson", "mandatoryStatus"));
 document.getElementById("joinsJson").addEventListener("input", () => validateJsonBox("joinsJson", "joinsStatus"));
+document.getElementById("primaryKeysJson").addEventListener("input", () => validateJsonBox("primaryKeysJson", "primaryKeysStatus"));
 document.getElementById("typesJson").addEventListener("input", () => validateJsonBox("typesJson", "typesStatus"));
 
 document.getElementById("autoFillMandatoryBtn").addEventListener("click", autoFillMandatoryTemplate);
